@@ -4,7 +4,6 @@ const {agentProvider, mockManager, fixtureManager, matchers} = require('../../ut
 const {anyContentVersion, anyString} = matchers;
 
 const crypto = require('crypto');
-const should = require('should');
 const Papa = require('papaparse');
 const models = require('../../../core/server/models');
 const moment = require('moment');
@@ -25,12 +24,12 @@ let tiers, labels, newsletters;
 
 function basicAsserts(member, row) {
     // Basic checks
-    should(row.email).eql(member.get('email'));
-    should(row.name).eql(member.get('name'));
-    should(row.note).eql(member.get('note') || '');
+    assert.equal(row.email, member.get('email'));
+    assert.equal(row.name, member.get('name'));
+    assert.equal(row.note, member.get('note') || '');
 
     assert.equal(row.deleted_at, '');
-    should(row.created_at).eql(moment(member.get('created_at')).toISOString());
+    assert.equal(row.created_at, moment(member.get('created_at')).toISOString());
 }
 
 /**
@@ -53,7 +52,7 @@ async function testOutput(member, asserts, filters = []) {
                 'content-disposition': anyString
             });
 
-        assert.match(res.text, /id,email,name,note,subscribed_to_emails,complimentary_plan,stripe_customer_id,created_at,deleted_at,labels,tiers/);
+        assert.match(res.text, /id,email,name,note,subscribed_to_emails,complimentary_plan,stripe_customer_id,created_at,deleted_at,labels,tiers,gift_id/);
 
         let csv = Papa.parse(res.text, {header: true});
         let row = csv.data.find(r => r.id === member.id);
@@ -120,7 +119,7 @@ describe('Members API — exportCSV', function () {
             basicAsserts(member, row);
             assert.equal(row.subscribed_to_emails, 'false');
             assert.equal(row.complimentary_plan, '');
-            should(row.tiers.split(',').sort().join(',')).eql(tiersList);
+            assert.equal(row.tiers.split(',').sort().join(','), tiersList);
         }, [`filter=tier:[${tiers[0].get('slug')}]`, 'filter=subscribed:false']);
     });
 
@@ -157,7 +156,7 @@ describe('Members API — exportCSV', function () {
             basicAsserts(member, row);
             assert.equal(row.subscribed_to_emails, 'false');
             assert.equal(row.complimentary_plan, '');
-            should(row.labels.split(',').sort().join(',')).eql(labelsList);
+            assert.equal(row.labels.split(',').sort().join(','), labelsList);
             assert.equal(row.tiers, '');
         }, [`filter=label:${labels[0].get('slug')}`, 'filter=subscribed:false']);
     });
@@ -176,7 +175,87 @@ describe('Members API — exportCSV', function () {
             assert.equal(row.complimentary_plan, 'true');
             assert.equal(row.labels, '');
             assert.equal(row.tiers, '');
+            assert.equal(row.gift_id, '');
         }, ['filter=status:comped', 'filter=subscribed:false']);
+    });
+
+    it('Can export gift_id for gift members', async function () {
+        const tier = tiers[0];
+        const member = await createMember({
+            name: 'Test gift member',
+            note: 'A gift',
+            status: 'gift',
+            products: [{id: tier.id}]
+        });
+
+        const now = new Date();
+        const gift = await models.Gift.add({
+            token: `exporter-test-token-${Date.now()}`,
+            buyer_email: 'buyer@example.com',
+            buyer_member_id: null,
+            redeemer_member_id: member.id,
+            tier_id: tier.id,
+            cadence: 'year',
+            duration: 1,
+            currency: 'usd',
+            amount: 5000,
+            stripe_checkout_session_id: `cs_exporter_${Date.now()}`,
+            stripe_payment_intent_id: `pi_exporter_${Date.now()}`,
+            consumes_at: new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000),
+            expires_at: new Date(now.getTime() + 10 * 365 * 24 * 60 * 60 * 1000),
+            status: 'redeemed',
+            purchased_at: now,
+            redeemed_at: now,
+            consumed_at: null,
+            expired_at: null,
+            refunded_at: null
+        });
+
+        await testOutput(member, (row) => {
+            basicAsserts(member, row);
+            assert.equal(row.subscribed_to_emails, 'false');
+            assert.equal(row.complimentary_plan, '');
+            assert.equal(row.gift_id, gift.id);
+            assert.equal(row.tiers, tier.get('name'));
+        }, ['filter=status:gift', 'filter=subscribed:false']);
+    });
+
+    it('Does not export gift_id for members whose gift is consumed', async function () {
+        const tier = tiers[0];
+        const member = await createMember({
+            name: 'Test ex-gift member',
+            note: 'Gift was consumed',
+            status: 'paid',
+            products: [{id: tier.id}]
+        });
+
+        const now = new Date();
+        await models.Gift.add({
+            token: `exporter-consumed-token-${Date.now()}`,
+            buyer_email: 'buyer@example.com',
+            buyer_member_id: null,
+            redeemer_member_id: member.id,
+            tier_id: tier.id,
+            cadence: 'year',
+            duration: 1,
+            currency: 'usd',
+            amount: 5000,
+            stripe_checkout_session_id: `cs_exporter_consumed_${Date.now()}`,
+            stripe_payment_intent_id: `pi_exporter_consumed_${Date.now()}`,
+            consumes_at: new Date(now.getTime() - 24 * 60 * 60 * 1000),
+            expires_at: new Date(now.getTime() + 10 * 365 * 24 * 60 * 60 * 1000),
+            status: 'consumed',
+            purchased_at: now,
+            redeemed_at: now,
+            consumed_at: now,
+            expired_at: null,
+            refunded_at: null
+        });
+
+        await testOutput(member, (row) => {
+            basicAsserts(member, row);
+            assert.equal(row.gift_id, '');
+        }, [`filter=email:'${member.get('email')}'`, 'filter=subscribed:false']);
     });
 
     it('Can export newsletters', async function () {
