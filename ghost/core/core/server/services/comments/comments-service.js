@@ -9,6 +9,8 @@ const messages = {
     memberNotFound: 'Unable to find member',
     likeNotFound: 'Unable to find like',
     alreadyLiked: 'This comment was liked already',
+    dislikeNotFound: 'Unable to find dislike',
+    alreadyDisliked: 'This comment was disliked already',
     replyToReply: 'Can not reply to a reply',
     commentsNotEnabled: 'Comments are not enabled for this site.',
     cannotCommentOnPost: 'You do not have permission to comment on this post.',
@@ -37,6 +39,9 @@ class CommentsService {
     constructor({config, logging, models, mailer, settingsCache, settingsHelpers, urlService, urlUtils, contentGating, labs}) {
         /** @private */
         this.models = models;
+
+        /** @private */
+        this.labs = labs;
 
         /** @private */
         this.settingsCache = settingsCache;
@@ -102,6 +107,22 @@ class CommentsService {
     }
 
     /** @private */
+    normalizeDislikeFlaggedOptions(options) {
+        if (this.labs.isSet('commentDislikes')) {
+            return options;
+        }
+
+        if (options?.order?.includes('count__net_score')) {
+            return {
+                ...options,
+                order: options.order.replaceAll('count__net_score', 'count__likes')
+            };
+        }
+
+        return options;
+    }
+
+    /** @private */
     async sendNewCommentNotifications(comment) {
         await this.emails.notifyPostAuthors(comment);
 
@@ -139,6 +160,20 @@ class CommentsService {
             });
         }
 
+        // Remove any existing dislike (mutual exclusivity). This must always
+        // run so disabling and re-enabling the feature flag cannot leave a
+        // member with both reactions.
+        const existingDislike = await this.models.CommentDislike.findOne(data, options);
+        if (existingDislike) {
+            await this.models.CommentDislike.destroy({
+                ...options,
+                destroyBy: {
+                    member_id: memberModel.id,
+                    comment_id: commentId
+                }
+            });
+        }
+
         return await this.models.CommentLike.add(data, options);
     }
 
@@ -158,6 +193,76 @@ class CommentsService {
             if (err instanceof this.models.CommentLike.NotFoundError) {
                 return Promise.reject(new errors.NotFoundError({
                     message: tpl(messages.likeNotFound)
+                }));
+            }
+
+            throw err;
+        }
+    }
+
+    async dislikeComment(commentId, member, options = {}) {
+        this.checkEnabled();
+        if (!this.labs.isSet('commentDislikes')) {
+            throw new errors.NotFoundError();
+        }
+
+        const memberModel = await this.models.Member.findOne({
+            id: member.id
+        }, {
+            require: true,
+            ...options,
+            withRelated: ['products']
+        });
+
+        this.checkCommentAccess(memberModel);
+
+        const data = {
+            member_id: memberModel.id,
+            comment_id: commentId
+        };
+
+        const existing = await this.models.CommentDislike.findOne(data, options);
+
+        if (existing) {
+            throw new errors.BadRequestError({
+                message: tpl(messages.alreadyDisliked)
+            });
+        }
+
+        // Remove any existing like (mutual exclusivity)
+        const existingLike = await this.models.CommentLike.findOne(data, options);
+        if (existingLike) {
+            await this.models.CommentLike.destroy({
+                ...options,
+                destroyBy: {
+                    member_id: memberModel.id,
+                    comment_id: commentId
+                }
+            });
+        }
+
+        return await this.models.CommentDislike.add(data, options);
+    }
+
+    async undislikeComment(commentId, member, options = {}) {
+        this.checkEnabled();
+        if (!this.labs.isSet('commentDislikes')) {
+            throw new errors.NotFoundError();
+        }
+
+        try {
+            await this.models.CommentDislike.destroy({
+                ...options,
+                destroyBy: {
+                    member_id: member.id,
+                    comment_id: commentId
+                },
+                require: true
+            });
+        } catch (err) {
+            if (err instanceof this.models.CommentDislike.NotFoundError) {
+                return Promise.reject(new errors.NotFoundError({
+                    message: tpl(messages.dislikeNotFound)
                 }));
             }
 
@@ -194,6 +299,7 @@ class CommentsService {
      */
     async getComments(options) {
         this.checkEnabled();
+        options = this.normalizeDislikeFlaggedOptions(options);
         const pinnedFirst = this.labs?.isSet('commentsPinning');
         const page = await this.models.Comment.findPage(withPinnedSelect({...options, parentId: null, pinnedFirst}));
 
@@ -222,8 +328,14 @@ class CommentsService {
      * @param {AdminBrowseAllOptions} options
      */
     async getAdminAllComments({includeNested, filter, mongoTransformer, reportCount, order, page, limit}) {
+        ({order} = this.normalizeDislikeFlaggedOptions({order}));
+        const withRelated = ['member', 'post', 'post.tags', 'post.authors', 'count.replies', 'count.direct_replies', 'count.likes', 'count.reports', 'in_reply_to', 'parent'];
+        if (this.labs.isSet('commentDislikes')) {
+            withRelated.push('count.dislikes', 'count.net_score');
+        }
+
         return await this.models.Comment.findPage({
-            withRelated: ['member', 'post', 'post.tags', 'post.authors', 'count.replies', 'count.direct_replies', 'count.likes', 'count.reports', 'in_reply_to', 'parent'],
+            withRelated,
             filter,
             mongoTransformer,
             reportCount,
@@ -238,6 +350,7 @@ class CommentsService {
 
     async getAdminComments(options) {
         this.checkEnabled();
+        options = this.normalizeDislikeFlaggedOptions(options);
         const pinnedFirst = this.labs?.isSet('commentsPinning');
         const page = await this.models.Comment.findPage(withPinnedSelect({...options, parentId: null, isAdmin: true, pinnedFirst}));
 
@@ -301,6 +414,7 @@ class CommentsService {
      */
     async getReplies(id, options) {
         this.checkEnabled();
+        options = this.normalizeDislikeFlaggedOptions(options);
         const page = await this.models.Comment.findPage(withPinnedSelect({...options, parentId: id}));
 
         return page;
@@ -357,11 +471,41 @@ class CommentsService {
     }
 
     /**
+     * Get dislikes for a comment (admin only)
+     * @param {string} commentId - The ID of the Comment to get dislikes for
+     * @param {any} options - Query options (page, limit)
+     */
+    async getCommentDislikes(commentId, options = {}) {
+        if (!this.labs.isSet('commentDislikes')) {
+            throw new errors.NotFoundError();
+        }
+
+        const comment = await this.models.Comment.findOne({id: commentId});
+        if (!comment) {
+            throw new errors.NotFoundError({
+                message: tpl(messages.commentNotFound)
+            });
+        }
+
+        const {page, limit} = options;
+        const result = await this.models.CommentDislike.findPage({
+            filter: `comment_id:'${commentId}'`,
+            withRelated: ['member'],
+            order: 'created_at desc',
+            page,
+            limit
+        });
+
+        return result;
+    }
+
+    /**
      * @param {string} id - The ID of the Comment to get
      * @param {any} options
      */
     async getCommentByID(id, options) {
         this.checkEnabled();
+        options = this.normalizeDislikeFlaggedOptions(options);
         const model = await this.models.Comment.findOne({id}, withPinnedSelect(options));
 
         if (!model) {

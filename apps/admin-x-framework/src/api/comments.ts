@@ -32,6 +32,7 @@ export type Comment = {
         replies?: number;
         direct_replies?: number;
         likes?: number;
+        dislikes?: number;
         reports?: number;
     };
     // Optional nested replies for tree structures
@@ -56,12 +57,57 @@ export type CommentLike = {
     member?: Member;
 };
 
+export type CommentDislike = {
+    id: string;
+    comment_id: string;
+    member_id: string;
+    created_at: string;
+    updated_at: string;
+    member?: Member;
+};
+
 export interface CommentsResponseType {
     meta?: Meta;
     comments: Comment[];
 }
 
 const dataType = 'CommentsResponseType';
+const commentDislikeIncludes = 'count.dislikes';
+const commentDislikeMemberIncludes = 'count.dislikes,disliked';
+
+export const adminCommentIncludes = (commentDislikesEnabled: boolean) => [
+    'member',
+    'post',
+    'count.replies',
+    'count.direct_replies',
+    'count.likes',
+    ...(commentDislikesEnabled ? [commentDislikeIncludes] : []),
+    'count.reports',
+    'parent',
+    'in_reply_to'
+].join(',');
+
+export const memberCommentIncludes = (commentDislikesEnabled: boolean) => [
+    'member',
+    'post',
+    'count.replies',
+    'count.direct_replies',
+    'count.likes',
+    ...(commentDislikesEnabled ? [commentDislikeMemberIncludes] : []),
+    'parent',
+    'in_reply_to'
+].join(',');
+
+export const memberThreadCommentIncludes = (commentDislikesEnabled: boolean) => [
+    'member',
+    'post',
+    'count.direct_replies',
+    'count.likes',
+    ...(commentDislikesEnabled ? [commentDislikeIncludes] : []),
+    'count.reports',
+    'parent',
+    'in_reply_to'
+].join(',');
 
 const useBrowseCommentsQuery = createInfiniteQuery<CommentsResponseType>({
     dataType,
@@ -176,13 +222,24 @@ export const useCommentReplies = createQueryWithId<CommentsResponseType>({
     }
 });
 
-export const useReadComment = createQueryWithId<CommentsResponseType>({
+const useReadCommentQuery = createQueryWithId<CommentsResponseType>({
     dataType,
     path: (id: string) => `/comments/${id}/`,
     defaultSearchParams: {
-        include: 'member,post,count.replies,count.direct_replies,count.likes,count.reports,parent,in_reply_to'
+        include: adminCommentIncludes(false)
     }
 });
+
+export const useReadComment = (commentId: string, options?: Parameters<typeof useReadCommentQuery>[1] & {commentDislikesEnabled?: boolean}) => {
+    const {commentDislikesEnabled = false, searchParams, ...queryOptions} = options || {};
+    return useReadCommentQuery(commentId, {
+        ...queryOptions,
+        searchParams: {
+            include: adminCommentIncludes(commentDislikesEnabled),
+            ...searchParams
+        }
+    });
+};
 
 export interface CommentReportsResponseType {
     meta?: Meta;
@@ -217,18 +274,39 @@ export const useBrowseCommentLikes = (commentId: string, options?: {enabled?: bo
     return useBrowseCommentLikesQuery(commentId, {...options});
 };
 
+export interface CommentDislikesResponseType {
+    meta?: Meta;
+    comment_dislikes: CommentDislike[];
+}
+
+const useBrowseCommentDislikesQuery = createQueryWithId<CommentDislikesResponseType>({
+    dataType: 'CommentDislikesResponseType',
+    path: id => `/comments/${id}/dislikes/`,
+    defaultSearchParams: {
+        include: 'member',
+        limit: '100',
+        order: 'created_at desc'
+    }
+});
+
+export const useBrowseCommentDislikes = (commentId: string, options?: {enabled?: boolean}) => {
+    return useBrowseCommentDislikesQuery(commentId, {...options});
+};
+
 /**
  * Fetches direct replies for a thread view.
  * - For top-level comments: returns comments where parent_id matches AND in_reply_to_id is null
  * - For nested comments: returns comments where in_reply_to_id matches
  */
-export const useThreadComments = (commentId: string, options?: {enabled?: boolean}) => {
+export const useThreadComments = (commentId: string, options?: {enabled?: boolean; commentDislikesEnabled?: boolean}) => {
+    const {commentDislikesEnabled = false, ...queryOptions} = options || {};
+
     return useBrowseComments({
-        ...options,
+        ...queryOptions,
         searchParams: {
             filter: `(parent_id:${commentId}+in_reply_to_id:null),in_reply_to_id:${commentId}`,
             order: 'created_at asc',
-            include: 'member,post,count.direct_replies,count.likes,count.reports,parent,in_reply_to',
+            include: memberThreadCommentIncludes(commentDislikesEnabled),
             limit: '100'
         }
     });
