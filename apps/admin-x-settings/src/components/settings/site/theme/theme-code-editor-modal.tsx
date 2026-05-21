@@ -4,6 +4,7 @@ import NiceModal, {useModal} from '@ebay/nice-modal-react';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import ThemeEditorConfirmModal from './theme-editor-confirm-modal';
 import ThemeEditorInputModal from './theme-editor-input-modal';
+import ThemeEditorShortcutsModal from './theme-editor-shortcuts-modal';
 import ThemeEditorToolbar from './theme-editor-toolbar';
 import ThemeFileTree from './theme-file-tree';
 import ThemeInstalledModal from './theme-installed-modal';
@@ -250,6 +251,13 @@ const ThemeCodeEditorModal: React.FC<{themeName: string}> = ({themeName}) => {
     const [isSaving, setIsSaving] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [isReviewOpen, setIsReviewOpen] = useState(false);
+    const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+    // CodeMirror is keyed by file path, so it re-mounts every time the user
+    // switches files. The default `autoFocus` then steals focus from the tree
+    // each time arrow keys move selection onto a file — making keyboard nav
+    // unusable. Gate autoFocus on a one-shot flag: true on first mount and
+    // when a tree click explicitly opens a file, false otherwise.
+    const [editorAutoFocus, setEditorAutoFocus] = useState(true);
     const [isTextWrapEnabled, setIsTextWrapEnabled] = useState(false);
     const [editorExtensions, setEditorExtensions] = useState<Array<ReturnType<typeof search> | typeof oneDark | typeof editorSelectionTheme | typeof EditorView.lineWrapping | Awaited<ReturnType<typeof getLanguageExtension>>>>([]);
 
@@ -435,6 +443,16 @@ const ThemeCodeEditorModal: React.FC<{themeName: string}> = ({themeName}) => {
     const handleSaveRef = useRef<() => void>(() => {});
 
     useEffect(() => {
+        const isTypingTarget = (target: EventTarget | null) => {
+            if (!(target instanceof HTMLElement)) {
+                return false;
+            }
+            if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
+                return true;
+            }
+            return target.isContentEditable;
+        };
+
         const handleKeydown = (event: KeyboardEvent) => {
             if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
                 event.preventDefault();
@@ -442,13 +460,18 @@ const ThemeCodeEditorModal: React.FC<{themeName: string}> = ({themeName}) => {
                 return;
             }
 
-            if (event.key !== 'Escape') {
+            if (event.key === '?' && !event.metaKey && !event.ctrlKey && !event.altKey && !isTypingTarget(event.target)) {
+                event.preventDefault();
+                setIsShortcutsOpen(true);
                 return;
             }
 
-            event.preventDefault();
-            event.stopPropagation();
-            event.stopImmediatePropagation();
+            // Intentionally do not consume Escape here. Sub-dialogs (the
+            // shortcuts cheat sheet, the review modal, and NiceModal-rendered
+            // confirm/input modals) each manage their own Esc dismissal, and
+            // swallowing Esc here would either block them outright or force
+            // users to press Esc twice. Leaving Esc alone lets each layer
+            // close itself before the next press can reach the editor frame.
         };
 
         window.addEventListener('keydown', handleKeydown, true);
@@ -876,6 +899,11 @@ const ThemeCodeEditorModal: React.FC<{themeName: string}> = ({themeName}) => {
     const openFile = (path: string) => {
         setSelectedNode({type: 'file', path});
         ensurePathExpanded(path);
+        // Explicit open via click (or review-modal "Open in editor") — focus
+        // the editor so the user can start typing. Keyboard arrow-key
+        // navigation in the tree goes through setSelectedNode directly and
+        // skips this, so focus stays in the tree.
+        setEditorAutoFocus(true);
     };
 
     const selectedFileStatus = selectedFile ? changesMap.get(selectedFile.path) : null;
@@ -900,6 +928,7 @@ const ThemeCodeEditorModal: React.FC<{themeName: string}> = ({themeName}) => {
                     isSaving={isSaving}
                     onClose={closeEditor}
                     onOpenReview={() => setIsReviewOpen(true)}
+                    onOpenShortcuts={() => setIsShortcutsOpen(true)}
                     onSave={() => void handleSave()}
                 />
 
@@ -983,6 +1012,7 @@ const ThemeCodeEditorModal: React.FC<{themeName: string}> = ({themeName}) => {
                             {selectedFile?.editable && (
                                 <CodeMirror
                                     key={`${selectedFile.path}:${editorExtensions.length}`}
+                                    autoFocus={editorAutoFocus}
                                     basicSetup={{
                                         highlightActiveLine: false,
                                         highlightActiveLineGutter: false
@@ -992,7 +1022,6 @@ const ThemeCodeEditorModal: React.FC<{themeName: string}> = ({themeName}) => {
                                     height='full'
                                     theme={oneDark}
                                     value={selectedFile.content || ''}
-                                    autoFocus
                                     onChange={(value) => {
                                         setCurrentFiles(files => ({
                                             ...files,
@@ -1001,6 +1030,17 @@ const ThemeCodeEditorModal: React.FC<{themeName: string}> = ({themeName}) => {
                                                 content: value
                                             }
                                         }));
+                                    }}
+                                    onCreateEditor={() => {
+                                        // Consume the one-shot autoFocus flag
+                                        // once CodeMirror has mounted. Next
+                                        // remount (e.g. arrow-key navigation
+                                        // through the tree) will see
+                                        // autoFocus=false and won't steal
+                                        // focus from the tree.
+                                        if (editorAutoFocus) {
+                                            setEditorAutoFocus(false);
+                                        }
                                     }}
                                 />
                             )}
@@ -1018,6 +1058,10 @@ const ThemeCodeEditorModal: React.FC<{themeName: string}> = ({themeName}) => {
                         }}
                         onRevert={handleRevertPath}
                     />
+                )}
+
+                {isShortcutsOpen && (
+                    <ThemeEditorShortcutsModal onClose={() => setIsShortcutsOpen(false)} />
                 )}
             </div>
         </div>
