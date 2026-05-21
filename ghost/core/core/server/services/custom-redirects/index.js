@@ -1,8 +1,9 @@
+const logging = require('@tryghost/logging');
 const config = require('../../../shared/config');
 const urlUtils = require('../../../shared/url-utils');
+const adapterManager = require('../adapter-manager');
 
 const DynamicRedirectManager = require('../lib/dynamic-redirect-manager');
-const {FileStore} = require('./file-store');
 const {RedirectsService} = require('./redirects-service');
 const validation = require('./validation');
 
@@ -18,9 +19,8 @@ module.exports = {
     init() {
         redirectManager = makeRedirectManager();
 
-        const store = new FileStore({
-            basePath: config.getContentPath('data')
-        });
+        const store = adapterManager.getAdapter('redirects');
+        logging.info(`[redirects] store selected: ${store.constructor.name}`);
 
         redirectsService = new RedirectsService({
             store,

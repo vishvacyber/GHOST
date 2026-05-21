@@ -1,9 +1,11 @@
 import fs from 'fs-extra';
 import path from 'path';
+import logging from '@tryghost/logging';
 
-import {parseJson, parseYaml} from './redirect-config-parser';
-import {getBackupRedirectsFilePath} from './utils';
-import type {RedirectConfig, RedirectsStore} from './types';
+import RedirectsStoreBase from './RedirectsStoreBase';
+import {parseJson, parseYaml} from '../../services/custom-redirects/redirect-config-parser';
+import {getBackupRedirectsFilePath} from '../../services/custom-redirects/utils';
+import type {RedirectConfig, RedirectsStore} from '../../services/custom-redirects/types';
 
 const YAML_FILENAME = 'redirects.yaml';
 const JSON_FILENAME = 'redirects.json';
@@ -19,29 +21,38 @@ interface FileStoreOptions {
  * `.json`. The previous canonical file becomes a timestamped backup on
  * every successive `replaceAll`.
  */
-export class FileStore implements RedirectsStore {
+export default class FileStore extends RedirectsStoreBase implements RedirectsStore {
     private readonly basePath: string;
     private readonly getBackupFilePath: (filePath: string) => string;
 
     constructor({basePath, getBackupFilePath = getBackupRedirectsFilePath}: FileStoreOptions) {
+        super();
         this.basePath = basePath;
         this.getBackupFilePath = getBackupFilePath;
+        logging.info(`[redirects] FileStore initialised: basePath=${this.basePath}`);
     }
 
     async getAll(): Promise<RedirectConfig[]> {
         const existingPath = await this._findExistingFile();
         if (!existingPath) {
+            logging.info(`[redirects] FileStore.getAll: no redirects file found at basePath=${this.basePath}`);
             return [];
         }
 
+        logging.info(`[redirects] FileStore.getAll: reading ${path.basename(existingPath)}`);
         const content = await fs.readFile(existingPath, 'utf-8');
 
-        return path.extname(existingPath) === '.yaml'
+        const parsed = path.extname(existingPath) === '.yaml'
             ? parseYaml(content)
             : parseJson(content);
+        logging.info(`[redirects] FileStore.getAll: parsed ${parsed.length} redirect(s)`);
+        logging.info(`[redirects] FileStore.getAll: contents=${JSON.stringify(parsed)}`);
+        return parsed;
     }
 
     async replaceAll(redirects: RedirectConfig[]): Promise<void> {
+        logging.info(`[redirects] FileStore.replaceAll: writing ${redirects.length} redirect(s)`);
+        logging.info(`[redirects] FileStore.replaceAll: contents=${JSON.stringify(redirects)}`);
         const existingPath = await this._findExistingFile();
         const targetPath = path.join(this.basePath, JSON_FILENAME);
 
@@ -57,6 +68,7 @@ export class FileStore implements RedirectsStore {
             const backupPath = this.getBackupFilePath(existingPath);
             const content = await fs.readFile(existingPath, 'utf-8');
             await this._writeAtomic(backupPath, content);
+            logging.info(`[redirects] FileStore.replaceAll: backed up previous file to ${path.basename(backupPath)}`);
         }
 
         await this._writeAtomic(targetPath, JSON.stringify(redirects));
@@ -69,11 +81,15 @@ export class FileStore implements RedirectsStore {
         if (existingPath && existingPath !== targetPath) {
             try {
                 await this._backup(existingPath);
+                logging.info(`[redirects] FileStore.replaceAll: migrated legacy ${path.basename(existingPath)} to ${JSON_FILENAME}`);
             } catch (err) {
                 await fs.remove(targetPath).catch(() => {});
+                logging.warn(`[redirects] FileStore.replaceAll: backup of legacy ${path.basename(existingPath)} failed, rolled back new ${JSON_FILENAME}`);
                 throw err;
             }
         }
+
+        logging.info(`[redirects] FileStore.replaceAll: complete`);
     }
 
     private async _findExistingFile(): Promise<string | null> {
