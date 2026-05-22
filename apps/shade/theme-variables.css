@@ -44,7 +44,7 @@
     --state-warning-foreground: hsl(216 11% 9%);
     --state-danger: var(--destructive);
     --state-danger-foreground: hsl(216 11% 5%);
-    --control-height: 34px;
+    --control-height: 32px;
     --input-group-radius: 9px;
     --chart-1: hsl(201 100% 50%);
     --chart-2: hsl(201 88% 70%);
@@ -63,7 +63,7 @@
     --chart-darkblue: hsl(226 91% 61%);
     --chart-purple: hsl(273 100% 64%);
     --sidebar-background: hsl(240 11% 98%);
-    --sidebar-foreground: hsl(216 11% 9%);
+    --sidebar-foreground: hsl(216 11% 33%);
     --sidebar-primary: hsl(216 11% 9%);
     --sidebar-primary-foreground: hsl(0 0% 100%);
     --sidebar-accent: hsl(204 14% 93%);
