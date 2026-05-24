@@ -304,7 +304,7 @@ test.describe('Admin moderation', async () => {
     });
 
     test.describe('View in admin link', () => {
-        test('shows View in admin link when commentModeration flag is enabled', async ({page}) => {
+        test('shows View in admin link for admins', async ({page}) => {
             mockedApi.addComment({id: 'test-comment-id', html: '<p>This is a comment</p>'});
 
             await mockAdminAuthFrame({page, admin});
@@ -315,10 +315,7 @@ test.describe('Admin moderation', async () => {
                 publication: 'Publisher Weekly',
                 title: 'Member discussion',
                 count: true,
-                admin,
-                labs: {
-                    commentModeration: true
-                }
+                admin
             });
 
             const moreButtons = frame.getByTestId('more-button');
@@ -330,7 +327,7 @@ test.describe('Admin moderation', async () => {
             await expect(viewInAdminLink).toHaveAttribute('target', '_blank');
         });
 
-        test('hides View in admin link when commentModeration flag is not set', async ({page}) => {
+        test('hides View in admin link when admin URL is not set', async ({page}) => {
             mockedApi.addComment({html: '<p>This is a comment</p>'});
 
             await mockAdminAuthFrame({page, admin});
@@ -340,9 +337,7 @@ test.describe('Admin moderation', async () => {
                 page,
                 publication: 'Publisher Weekly',
                 title: 'Member discussion',
-                count: true,
-                admin,
-                labs: {}
+                count: true
             });
 
             const moreButtons = frame.getByTestId('more-button');

@@ -23,7 +23,6 @@ const messages = {
 const GA_FEATURES = [
     'customFonts',
     'explore',
-    'commentModeration',
     'featurebaseFeedback',
     'giftSubscriptions',
     'dangerZoneResetAuth'
