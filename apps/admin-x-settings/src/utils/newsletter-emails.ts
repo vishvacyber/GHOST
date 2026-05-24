@@ -1,3 +1,4 @@
+// NOTE: this has been copy-pasted into apps/posts/src/views/Automations/utils/newsletter-emails.ts because we need to support the email design modal in both the settings app and the posts app until Automations GAs
 import {type Config, hasSendingDomain, isManagedEmail} from '@tryghost/admin-x-framework/api/config';
 import {type Newsletter} from '@tryghost/admin-x-framework/api/newsletters';
 
